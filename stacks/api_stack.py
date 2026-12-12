@@ -70,6 +70,11 @@ IMAGE_MODERATION_REGION = "eu-central-1"
 TRANSCRIPTION_MODEL_ID = "mistral.voxtral-small-24b-2507"
 TRANSCRIPTION_REGION = "eu-west-1"
 
+# Voice questions are moving to Amazon Transcribe streaming in Zurich
+# (stoa-backend#732), so the recording stays in Switzerland. Must match the
+# backend's transcribe_streaming_region.
+TRANSCRIBE_STREAMING_REGION = "eu-central-2"
+
 # The browser origins that load the frontend against this API: production and
 # the redesign preview. Exact origins, never `*`, which answered every origin
 # and cannot be combined with credentials. stoa-backend's
@@ -660,6 +665,17 @@ class ApiStack(Stack):
                 f"arn:aws:bedrock:{TRANSCRIPTION_REGION}::foundation-model/"
                 f"{TRANSCRIPTION_MODEL_ID}",
             ],
+        ))
+        # Transcribe streaming (stoa-backend#732) opens a presigned WebSocket.
+        # The action has no resource-level permissions, so the grant is `*`
+        # held to the one Region by condition.
+        self.api_function.add_to_role_policy(iam.PolicyStatement(
+            sid="TranscribeStreamVoiceQuestions",
+            actions=["transcribe:StartStreamTranscriptionWebSocket"],
+            resources=["*"],
+            conditions={
+                "StringEquals": {"aws:RequestedRegion": TRANSCRIBE_STREAMING_REGION},
+            },
         ))
         self.weekly_report_function.add_to_role_policy(iam.PolicyStatement(
             actions=[
