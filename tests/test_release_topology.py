@@ -1103,6 +1103,40 @@ def test_only_the_api_may_transcribe_with_voxtral_in_ireland(
     assert mentioning_voxtral == ["stoa-api"]
 
 
+def test_only_the_api_may_stream_to_transcribe_in_zurich(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """stoa-backend#732: the API role may open a Transcribe streaming WebSocket.
+
+    The action takes no resource ARN, so the grant is `*` held to eu-central-2
+    by condition, and no other function role holds it.
+    """
+    template = _api_template(monkeypatch, tmp_path)
+    _, api = _resource_by_property(template, "AWS::Lambda::Function", "FunctionName", "stoa-api")
+
+    streaming = [
+        statement
+        for statement in _statements_for_function_role(template, api)
+        if statement.get("Sid") == "TranscribeStreamVoiceQuestions"
+    ]
+    assert streaming == [
+        {
+            "Sid": "TranscribeStreamVoiceQuestions",
+            "Effect": "Allow",
+            "Action": "transcribe:StartStreamTranscriptionWebSocket",
+            "Resource": "*",
+            "Condition": {"StringEquals": {"aws:RequestedRegion": "eu-central-2"}},
+        }
+    ]
+
+    granted = [
+        function["Properties"].get("FunctionName")
+        for function in _named_resources(template, "AWS::Lambda::Function").values()
+        if "transcribe:" in json.dumps(_statements_for_function_role(template, function))
+    ]
+    assert granted == ["stoa-api"]
+
+
 def test_the_deploy_role_can_update_the_worker(monkeypatch: Any, tmp_path: Path) -> None:
     template = _api_template(monkeypatch, tmp_path)
     policy = next(
