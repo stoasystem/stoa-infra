@@ -188,6 +188,20 @@ class ApiStack(Stack):
             # live in stoasystem/stoa-backend#306; go back to 1024 if Init
             # Duration p50 does not drop by at least 20%.
             memory_size=1769,
+            # stoasystem/stoa-backend#828: Lambda snapshots each published version
+            # once it has started, and a new environment resumes from that copy
+            # instead of importing everything again. Measured before turning it
+            # on: 2.9-3.1 s without a snapshot, 0.34-0.84 s with one.
+            # Only this function: nobody waits for the others to start.
+            # A version is Pending until its snapshot is taken, and cannot be
+            # called. The backend release waits for it; here CloudFormation does.
+            # Each version kept costs about 9.5 USD a month, so the backend
+            # release deletes old ones (scripts/prune_snapshot_versions.py).
+            # To turn it off in a hurry, first point the production alias at a
+            # version that works, then set SnapStart to None on the function, and
+            # only then remove this line: this pipeline refuses to run while the
+            # last backend release is red.
+            snap_start=lambda_.SnapStartConf.ON_PUBLISHED_VERSIONS,
             timeout=Duration.seconds(29),
             # Lambda Insights is off because AWS does not publish it for arm64 in
             # eu-central-2, not because anything here lacks permission. The
@@ -477,12 +491,8 @@ class ApiStack(Stack):
             "StoaApiProductionAlias",
             alias_name="production",
             version=self.api_version,
-            # Provisioned concurrency is left off. One warm environment would
-            # remove cold start from the login path (BUG-008), but this account's
-            # concurrency limit cannot spare it: reserving one drops unreserved
-            # concurrency below the minimum of 10 and Lambda refuses the alias,
-            # rolling the stack back. Turning it on means raising the account
-            # limit first.
+            # No provisioned concurrency: Lambda does not allow it together with
+            # SnapStart, which is what shortens the cold start here.
         )
         self.weekly_report_version = self.weekly_report_function.current_version
         self.weekly_report_staging_alias = lambda_.Alias(
