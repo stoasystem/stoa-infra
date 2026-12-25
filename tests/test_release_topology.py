@@ -1014,6 +1014,24 @@ def _statements_for_function_role(
     ]
 
 
+def test_only_the_api_starts_from_a_snapshot(monkeypatch: Any, tmp_path: Path) -> None:
+    """stoasystem/stoa-backend#828. Every version with a snapshot is billed for."""
+    template = _api_template(monkeypatch, tmp_path)
+    functions = [
+        resource["Properties"]
+        for resource in _named_resources(template, "AWS::Lambda::Function").values()
+    ]
+    assert {
+        properties.get("FunctionName"): properties["SnapStart"]
+        for properties in functions
+        if "SnapStart" in properties
+    } == {"stoa-api": {"ApplyOn": "PublishedVersions"}}
+    # Lambda refuses a version that has both.
+    for kind in ("AWS::Lambda::Version", "AWS::Lambda::Alias"):
+        for resource in _named_resources(template, kind).values():
+            assert "ProvisionedConcurrencyConfig" not in resource["Properties"]
+
+
 def test_the_generation_worker_outlives_the_api_request(monkeypatch: Any, tmp_path: Path) -> None:
     """An answer that cannot finish inside 29 seconds needs a function that can."""
     template = _api_template(monkeypatch, tmp_path)
