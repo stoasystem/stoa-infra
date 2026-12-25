@@ -625,6 +625,41 @@ class ApiStack(Stack):
                             ],
                         },
                         {
+                            # A version published with SnapStart is Pending until its
+                            # snapshot is taken, so the pipeline waits for it before
+                            # moving an alias (stoa-backend#828). Lambda checks a call
+                            # that names a version against the qualified ARN.
+                            "Effect": "Allow",
+                            "Action": ["lambda:GetFunctionConfiguration"],
+                            "Resource": [
+                                f"{function.function_arn}:*"
+                                for function in (
+                                    self.api_function,
+                                    self.weekly_report_function,
+                                    self.dispatch_reconciler_function,
+                                    self.account_deletion_function,
+                                    self.conversation_generation_function,
+                                )
+                            ],
+                        },
+                        {
+                            # Each snapshot is billed until its version is deleted, so
+                            # the pipeline deletes the old ones of stoa-api.
+                            "Effect": "Allow",
+                            "Action": [
+                                "lambda:ListAliases",
+                                "lambda:ListVersionsByFunction",
+                            ],
+                            "Resource": [self.api_function.function_arn],
+                        },
+                        {
+                            # Versions only: without a version this ARN does not match,
+                            # so the role cannot delete the function itself.
+                            "Effect": "Allow",
+                            "Action": ["lambda:DeleteFunction"],
+                            "Resource": [f"{self.api_function.function_arn}:*"],
+                        },
+                        {
                             # After a deploy the backend pipeline reads one row, the
                             # curriculum seed stamp (PK=PRACTICE, SK=CURRICULUM_SEED),
                             # and warns when the table lags the code

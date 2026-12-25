@@ -403,8 +403,15 @@ def test_lambda_versions_and_aliases_bind_api_and_scheduler(
     ]
     assert len(github_update_policies) == 1
     github_statements = _statements(github_update_policies[0])
-    assert len(github_statements) == 3
-    function_update, alias_update, _seed_stamp_read = github_statements
+    assert len(github_statements) == 6
+    (
+        function_update,
+        alias_update,
+        version_wait,
+        version_list,
+        version_delete,
+        _seed_stamp_read,
+    ) = github_statements
     assert set(function_update["Action"]) == {
         "lambda:GetFunction",
         "lambda:GetFunctionConfiguration",
@@ -419,6 +426,30 @@ def test_lambda_versions_and_aliases_bind_api_and_scheduler(
         "lambda:GetFunction",
         "lambda:UpdateAlias",
     }
+
+    # stoa-backend#828: the pipeline waits for a version, then deletes old ones.
+    def reads_as(resource: Any) -> tuple[str, str]:
+        """The function a `Fn::Join` ARN names and what follows it."""
+        separator, parts = resource["Fn::Join"]
+        assert separator == ""
+        reference, suffix = parts
+        return reference["Fn::GetAtt"][0], suffix
+
+    assert version_wait["Action"] == ["lambda:GetFunctionConfiguration"]
+    waited = [reads_as(resource) for resource in version_wait["Resource"]]
+    assert {suffix for _, suffix in waited} == {":*"}
+    assert len({name for name, _ in waited}) == len(waited) == 5
+    api_logical_id, _ = _resource_by_property(
+        template, "AWS::Lambda::Function", "FunctionName", "stoa-api"
+    )
+    assert set(version_list["Action"]) == {
+        "lambda:ListAliases",
+        "lambda:ListVersionsByFunction",
+    }
+    # Deleting names a version of stoa-api: never the function, never another one.
+    assert version_delete["Action"] == ["lambda:DeleteFunction"]
+    [deletable] = version_delete["Resource"]
+    assert reads_as(deletable) == (api_logical_id, ":*")
 
 
 def test_release_roles_can_only_move_aliases_and_stale_dist_bypass_is_absent(
@@ -1144,7 +1175,7 @@ def test_the_deploy_role_can_update_the_worker(monkeypatch: Any, tmp_path: Path)
         for resource in _named_resources(template, "AWS::IAM::Policy").values()
         if resource["Properties"].get("PolicyName") == "stoa-github-backend-alias-update"
     )
-    function_update, alias_update, _seed_stamp_read = _statements(policy)
+    function_update, alias_update, *_ = _statements(policy)
     assert "StoaConversationGenerationFunction" in json.dumps(function_update["Resource"])
     assert "StoaConversationGenerationProductionAlias" in json.dumps(alias_update["Resource"])
 
